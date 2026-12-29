@@ -27,7 +27,7 @@ jobs:
         python_impl: [Python]
         variant: [default, musllinux]
         include:
-          - python: cp313
+          - python: cp314
             os: ubuntu-latest
             python_impl: Pyodide
         exclude:
@@ -96,7 +96,7 @@ jobs:
           package-dir: statsmodels
         env:
           CIBW_PLATFORM: pyodide
-          CIBW_BUILD: "cp313-*"
+          CIBW_BUILD: "cp314-*"
           CIBW_BEFORE_BUILD: 'git submodule foreach git checkout  ${{ env.BUILD_COMMIT }}'
           CIBW_TEST_COMMAND: python -c "import statsmodels; statsmodels.test(['-sra', '--skip-examples', '--skip-slow', '--randomly-dont-reset-seed'], exit=True)"
           CIBW_TEST_REQUIRES: pytest pytest-cov pytest-run-parallel pytest-randomly matplotlib
