@@ -23,7 +23,7 @@ jobs:
         # job is the one with variant musllinux. Linux aarch64 is built natively
         # on an ARM runner. See CIBW_SKIP and CIBW_ARCHS_LINUX below.
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel, windows-11-arm]
-        python: [cp310, cp311, cp312, cp313, cp314, cp314t, cp315, cp315t]
+        python: [cp311, cp312, cp313, cp314, cp314t, cp315, cp315t]
         python_impl: [Python]
         variant: [default, musllinux]
         include:
@@ -31,8 +31,6 @@ jobs:
             os: ubuntu-latest
             python_impl: Pyodide
         exclude:
-          - os: windows-11-arm
-            python: cp310
           - os: windows-11-arm
             python: cp311
           - os: windows-11-arm
@@ -68,10 +66,6 @@ jobs:
       CIBW_TEST_SKIP: "*-*linux_{aarch64,ppc64le,s390x}"
       CIBW_REPAIR_WHEEL_COMMAND_LINUX: 'auditwheel repair --strip -w {dest_dir} {wheel}'
       CIBW_BUILD_VERBOSITY: 1
-      MULTIBUILD_WHEELS_STAGING_ACCESS: ${{ secrets.MULTIBUILD_WHEELS_STAGING_ACCESS }}
-      SCIENTIFIC_PYTHON_NIGHTLY_WHEELS: ${{ secrets.SCIENTIFIC_PYTHON_NIGHTLY_WHEELS }}
-      IS_SCHEDULE: ${{ github.event_name == 'schedule' }}
-      IS_PUSH: ${{ github.event_name == 'push' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -101,72 +95,36 @@ jobs:
           CIBW_TEST_COMMAND: python -c "import statsmodels; statsmodels.test(['-sra', '--skip-examples', '--skip-slow', '--randomly-dont-reset-seed'], exit=True)"
           CIBW_TEST_REQUIRES: pytest pytest-cov pytest-run-parallel pytest-randomly matplotlib
 
-      - name: Setup Upload Variables
-        if: ${{ always() }}
-        shell: bash
-        run: |
-          if [ "schedule" == "${{ github.event_name }}" ] || [ "push" == "${{ github.event_name }}" ]; then
-            echo "Upload to Anaconda"
-            echo "ANACONDA_UPLOAD=true" >> $GITHUB_ENV
-          else
-            echo "Do not upload to Anaconda"
-            echo "ANACONDA_UPLOAD=false" >> $GITHUB_ENV
-          fi
-          echo "Set upload for scientific-python-nightly-wheels"q
-          echo "ANACONDA_ORG=scientific-python-nightly-wheels" >> $GITHUB_ENV
-          echo "TOKEN=$SCIENTIFIC_PYTHON_NIGHTLY_WHEELS" >> $GITHUB_ENV
-
-      - name: Install conda
-        uses: conda-incubator/setup-miniconda@v4
-        if: (runner.os != 'Windows') || ((runner.os == 'Windows') && (runner.arch != 'ARM64'))
+      - uses: actions/upload-artifact@v7
         with:
-          # for installation of anaconda-client, required for upload to
-          # anaconda.org
-          # default (and activated) environment name is test
-          # Note that this step is *after* specific pythons have been used to
-          # build and test the wheel
-          auto-update-conda: true
-          python-version: "3.12"
-          miniforge-version: latest
-          conda-remove-defaults: "true"
+          name: wheels-${{ matrix.os }}-${{ matrix.python_impl }}-${{ matrix.python }}-${{ matrix.variant || 'default' }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
 
-      - name: Inspect conda and install anaconda-client
-        shell: pwsh
-        if: (runner.os != 'Windows') || ((runner.os == 'Windows') && (runner.arch != 'ARM64'))
-        run: |
-          conda info
-          conda list
-          conda install -y anaconda-client
-
-      - name: Install anaconda-client (Windows ARM64)
-        shell: pwsh
-        if: ((runner.os == 'Windows') && (runner.arch == 'ARM64'))
-        run: |
-          python -m pip install pip -U
-          pip install --only-binary :all: anaconda-client
+  # Upload to https://anaconda.org/scientific-python-nightly-wheels with the OIDC
+  # token of this workflow, so there is no anaconda.org token to renew. The
+  # repository and the name of this file are registered in proxy/packages.json of
+  # scientific-python/upload-nightly-action, which has to change if they do.
+  upload_nightly:
+    name: Upload nightly wheels
+    needs: build_wheels
+    # Upload the wheels that were built even if some of the jobs failed
+    if: >-
+      !cancelled() && github.repository == 'MacPython/statsmodels-wheels' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
 
       - name: Upload wheels
-        if: ${{ always() }}
-        shell: pwsh
-        run: |
-          # trigger an upload to the shared ecosystem
-          # infrastructure at: https://anaconda.org/scientific-python-nightly-wheels
-          # for cron jobs only (restricted to main branch once
-          # per week)
-          # SCIENTIFIC_PYTHON_NIGHTLY_WHEELS is a secret token
-          # used in Travis CI config, originally
-          #
-          # for merges (push events) we use the staging area instead;
-          # MULTIBUILD_WHEELS_STAGING_ACCESS is a secret token used in Travis
-          # CI config, originally generated at anaconda.org for
-          # multibuild-wheels-staging
-          # generated at anaconda.org for scientific-python-nightly-wheels
-          echo ${PWD}
-          if ( $env:ANACONDA_UPLOAD -eq "true")
-          {
-            echo "Uploading to $env:ANACONDA_ORG"
-            # main branches of these two packages
-            ls ./wheelhouse/*.whl
-            anaconda --verbose -t $env:TOKEN upload --force -u $env:ANACONDA_ORG ./wheelhouse/*.whl
-            echo "PyPI-style index: https://pypi.anaconda.org/$ANACONDA_ORG/simple"
-          }
+        uses: scientific-python/upload-nightly-action@a0bc8cf0654626ea4002ba4f2cbed0667c650c29  # 0.7.0
+        with:
+          artifacts_path: dist
+          use_trusted_publishing: true
